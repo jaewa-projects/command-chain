@@ -65,4 +65,27 @@ class TimedLoopTest {
         assertTrue(finalCount > 0);
         assertEquals(finalCount, timedLoop.getCycle());
     }
+
+    // Regression: init() did not reset the cycle counter, so a re-executed loop (or one nested
+    // inside another loop) kept counting from the previous execution.
+    @Test
+    void testCycleIsResetOnEachExecution() throws Exception {
+        TimedLoop timedLoop = new TimedLoop("timer", 50);
+        AtomicInteger executionCount = new AtomicInteger(0);
+
+        CommandExecutor executor = CommandExecutor.pipelineBuilder()
+                .loop(timedLoop)
+                    .exec(ctx -> {
+                        executionCount.incrementAndGet();
+                        Thread.sleep(5);
+                    })
+                .end()
+                .build();
+
+        executor.start(new DefaultContext()).get(5, TimeUnit.SECONDS);
+        executionCount.set(0);
+        executor.start(new DefaultContext()).get(5, TimeUnit.SECONDS);
+
+        assertEquals(executionCount.get(), timedLoop.getCycle());
+    }
 }

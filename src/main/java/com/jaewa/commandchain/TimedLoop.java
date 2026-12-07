@@ -70,6 +70,7 @@ public class TimedLoop extends AbstractLoop {
     @Override
     protected void init() {
         start = System.currentTimeMillis();
+        cycle = 0;
     }
 
     /**
