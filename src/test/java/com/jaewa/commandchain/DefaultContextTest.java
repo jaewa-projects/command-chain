@@ -1,5 +1,12 @@
 package com.jaewa.commandchain;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -80,5 +87,53 @@ class DefaultContextTest {
 
         assertTrue(parent.isInterrupted());
         assertTrue(child.isInterrupted());
+    }
+
+    @Test
+    void testNullValueShadowsParent() {
+        DefaultContext parent = new DefaultContext();
+        parent.set("key", "parentValue");
+        DefaultContext child = new DefaultContext(parent);
+
+        child.set("key", null);
+
+        assertNull(child.get("key", String.class));
+        assertEquals("parentValue", parent.get("key", String.class));
+    }
+
+    // Regression: variables were kept in a plain HashMap, while commands and asynchronous
+    // callbacks access the context from different threads.
+    @Test
+    void testConcurrentWrites() throws Exception {
+        DefaultContext context = new DefaultContext();
+        int threads = 8;
+        int perThread = 5_000;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                int id = t;
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    for (int i = 0; i < perThread; i++) {
+                        context.set(id + "-" + i, i);
+                    }
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (Future<?> f : futures) {
+                f.get(10, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        for (int t = 0; t < threads; t++) {
+            for (int i = 0; i < perThread; i++) {
+                assertEquals(i, context.get(t + "-" + i, Integer.class));
+            }
+        }
     }
 }
