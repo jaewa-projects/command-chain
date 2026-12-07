@@ -84,7 +84,7 @@ public class TryCatchCommand implements CommandBlock {
      */
     public void handleTryComplete(Throwable t, Context ctx, CommandChain chain) {
         if (t != null) {
-            handleFailure(t, ctx, chain);
+            handleFailure(Commands.unwrap(t), ctx, chain);
         } else {
             handleFinally(null, ctx, chain);
         }

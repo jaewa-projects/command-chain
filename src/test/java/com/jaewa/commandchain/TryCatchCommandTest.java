@@ -4,9 +4,11 @@ import com.jaewa.commandchain.builders.MainExecutorBuilder;
 import java.io.EOFException;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,6 +17,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
@@ -376,5 +379,86 @@ class TryCatchCommandTest {
         verify(command4, times(1)).execute(any(), any());
     }
 
+    // Regression: failures raised inside a choice/loop/nested executor used to reach the
+    // enclosing try wrapped in a CompletionException, so doCatch never matched the real type.
 
+    @Test
+    void testCatchExceptionThrownInsideChoice() throws Exception {
+        AtomicBoolean caught = new AtomicBoolean();
+        //@formatter:off
+        CommandExecutor executor = builder
+                .doTry()
+                    .choice()
+                        .when(c -> true)
+                            .exec(c -> { throw new FileNotFoundException(); })
+                        .end()
+                    .end()
+                .doCatch(IOException.class)
+                    .exec(c -> caught.set(true))
+                .end()
+                .build();
+        //@formatter:on
+
+        executor.start(context).get(5, TimeUnit.SECONDS);
+        assertTrue(caught.get());
+    }
+
+    @Test
+    void testCatchExceptionThrownInsideLoop() throws Exception {
+        AtomicBoolean caught = new AtomicBoolean();
+        //@formatter:off
+        CommandExecutor executor = builder
+                .doTry()
+                    .loop(new ForLoop<Integer>("i", () -> 0, i -> i < 3, i -> i + 1))
+                        .exec(c -> { throw new EOFException(); })
+                    .end()
+                .doCatch(IOException.class)
+                    .exec(c -> caught.set(true))
+                .end()
+                .build();
+        //@formatter:on
+
+        executor.start(context).get(5, TimeUnit.SECONDS);
+        assertTrue(caught.get());
+    }
+
+    @Test
+    void testCatchExceptionFromDerivedFuture() throws Exception {
+        AtomicBoolean caught = new AtomicBoolean();
+        CompletableFuture<Object> failing = CompletableFuture
+                .supplyAsync(() -> { throw new IllegalArgumentException(); })
+                .thenApply(v -> v);
+        //@formatter:off
+        CommandExecutor executor = builder
+                .doTry()
+                    .exec(Commands.async(failing))
+                .doCatch(IllegalArgumentException.class)
+                    .exec(c -> caught.set(true))
+                .end()
+                .build();
+        //@formatter:on
+
+        executor.start(context).get(5, TimeUnit.SECONDS);
+        assertTrue(caught.get());
+    }
+
+    @Test
+    void testUncaughtExceptionInsideChoiceIsPropagatedUnwrapped() {
+        //@formatter:off
+        CommandExecutor executor = builder
+                .doTry()
+                    .choice()
+                        .when(c -> true)
+                            .exec(c -> { throw new IllegalStateException(); })
+                        .end()
+                    .end()
+                .doCatch(IOException.class)
+                .end()
+                .build();
+        //@formatter:on
+
+        ExecutionException ex = assertThrows(ExecutionException.class, () -> executor.start(context).get(5, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, ex.getCause());
+    }
 }
+

@@ -3,6 +3,7 @@ package com.jaewa.commandchain;
 import com.jaewa.commandchain.service.ExecutorService;
 import java.awt.EventQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -92,7 +93,7 @@ public class Commands {
     public static AsyncCommand async(CompletableFuture<?> future) {
         return (ctx, chain) -> future.whenComplete((v, e) -> {
             if (e != null) {
-                chain.fail(e);
+                chain.fail(unwrap(e));
             } else {
                 chain.next();
             }
@@ -410,6 +411,22 @@ public class Commands {
      */
     public static AsyncCommand withTimeout(long timeout, TimeUnit unit, Command command) {
         return withTimeout(timeout, unit, async(command));
+    }
+
+    /**
+     * Strips the {@link CompletionException} wrappers that {@code CompletableFuture} adds when an
+     * exception crosses a dependent stage (e.g. {@code thenRun}), returning the original failure.
+     * Failures must be propagated unwrapped, otherwise {@code doCatch} blocks match the wrapper
+     * type instead of the real exception.
+     *
+     * @param t the throwable to unwrap
+     * @return the innermost non-{@code CompletionException} cause, or {@code t} itself
+     */
+    static Throwable unwrap(Throwable t) {
+        while (t instanceof CompletionException && t.getCause() != null) {
+            t = t.getCause();
+        }
+        return t;
     }
 
     static AsyncCommand safe(AsyncCommand cmd) {

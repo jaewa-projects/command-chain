@@ -247,7 +247,7 @@ public class CommandExecutor implements AsyncCommand {
     public void execute(Context ctx, CommandChain chain) {
         start(ctx).thenRun(chain::next)
                 .exceptionally(e -> {
-                    chain.fail(e.getCause() != null ? e.getCause() : e);
+                    chain.fail(Commands.unwrap(e));
                     return null;
                 });
     }

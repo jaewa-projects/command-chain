@@ -76,7 +76,7 @@ public class ChoiceCommand implements CommandBlock {
                 branch.getValue().start(ctx)
                         .thenRun(chain::next)
                         .exceptionally(t -> {
-                            chain.fail(t);
+                            chain.fail(Commands.unwrap(t));
                             return null;
                         });
                 return;

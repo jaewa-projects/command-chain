@@ -53,7 +53,7 @@ public abstract class AbstractLoop implements Loop, CommandBlock {
                         doIteration(ctx, chain);
                     })
                     .exceptionally(e -> {
-                        chain.fail(e);
+                        chain.fail(Commands.unwrap(e));
                         return null;
                     });
         } else {
