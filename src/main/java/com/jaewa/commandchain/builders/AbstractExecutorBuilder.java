@@ -6,7 +6,10 @@ import com.jaewa.commandchain.AsyncFailureHandler;
 import com.jaewa.commandchain.Command;
 import com.jaewa.commandchain.CommandExecutor;
 import com.jaewa.commandchain.Commands;
+import com.jaewa.commandchain.Context;
 import com.jaewa.commandchain.FailureHandler;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * An abstract builder class that provides a fluent API for constructing and configuring
@@ -54,8 +57,25 @@ public abstract class AbstractExecutorBuilder<B extends AbstractExecutorBuilder<
      * @param runnable the {@code Runnable} to be executed as part of the wiretap
      * @return the current builder instance for chaining method calls
      */
-    public B wiretap(Runnable runnable) {
+    public B wireTap(Runnable runnable) {
         getCommandExecutor().add(Commands.wireTap(runnable));
+        return self();
+    }
+
+    /**
+     * Adds a wiretap to the command execution flow, allowing for intercepted data
+     * to be processed or consumed as part of the builder's configuration. The wiretap
+     * extracts data from the provided {@code Context} using the {@code dataExtractor}
+     * function and passes the result to the specified {@code consumer}.
+     *
+     * @param <T> the type of data extracted by the {@code dataExtractor} and consumed by the {@code consumer}
+     * @param dataExtractor a {@code Function} that extracts data of type {@code T} from the {@code Context};
+     *                      must not be {@code null}
+     * @param consumer a {@code Consumer} that processes or acts upon the extracted data; must not be {@code null}
+     * @return the current builder instance for chaining method calls
+     */
+    public <T> B wireTap(Function<Context, T> dataExtractor, Consumer<T> consumer) {
+        getCommandExecutor().add(Commands.wireTap(dataExtractor, consumer));
         return self();
     }
 
