@@ -135,7 +135,13 @@ public class Commands {
             if (EventQueue.isDispatchThread()) {
                 cmd.execute(ctx, chain);
             } else {
-                SwingUtilities.invokeLater(() -> cmd.execute(ctx, chain));
+                SwingUtilities.invokeLater(() -> {
+                    try {
+                        cmd.execute(ctx, chain);
+                    } catch (Exception ex) {
+                        chain.fail(ex);
+                    }
+                });
             }
         };
     }
@@ -155,7 +161,13 @@ public class Commands {
             if (EventQueue.isDispatchThread()) {
                 h.execute(e, chain);
             } else {
-                SwingUtilities.invokeLater(() -> h.execute(e, chain));
+                SwingUtilities.invokeLater(() -> {
+                    try {
+                        h.execute(e, chain);
+                    } catch (Exception ex) {
+                        chain.fail(ex);
+                    }
+                });
             }
         };
     }

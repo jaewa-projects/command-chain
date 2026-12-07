@@ -12,6 +12,7 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -159,6 +160,75 @@ class CommandExecutorTest {
         inOrder.verify(failureHandler).execute(eq(testException), any(CommandChain.class));
 
         verifyNoMoreInteractions(command1, command2, failureHandler);
+    }
+
+    // Regression: an exception thrown by the failure handler used to be lost in the pool
+    // thread, leaving the execution future incomplete forever.
+
+    @Test
+    void testFailureWithHandlerThatThrows() {
+        RuntimeException testException = new RuntimeException("Test error");
+        IllegalStateException handlerException = new IllegalStateException("Handler error");
+
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec((ctx, chain) -> chain.fail(testException))
+                .onFailure((AsyncFailureHandler) (e, chain) -> {
+                    throw handlerException;
+                })
+                .build();
+
+        ExecutionException ee = assertThrows(ExecutionException.class,
+                () -> commandExecutor.start(context).get(5, TimeUnit.SECONDS));
+        assertEquals(handlerException, ee.getCause());
+        assertArrayEquals(new Throwable[]{testException}, handlerException.getSuppressed());
+    }
+
+    @Test
+    void testFailureWithHandlerThatRethrowsOriginalException() {
+        RuntimeException testException = new RuntimeException("Test error");
+
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec((ctx, chain) -> chain.fail(testException))
+                .onFailure((AsyncFailureHandler) (e, chain) -> {
+                    throw (RuntimeException) e;
+                })
+                .build();
+
+        ExecutionException ee = assertThrows(ExecutionException.class,
+                () -> commandExecutor.start(context).get(5, TimeUnit.SECONDS));
+        assertEquals(testException, ee.getCause());
+        assertEquals(0, testException.getSuppressed().length);
+    }
+
+    @Test
+    void testFailureWithEventQueueHandlerThatThrows() {
+        IllegalStateException handlerException = new IllegalStateException("Handler error");
+
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec((ctx, chain) -> chain.fail(new RuntimeException("Test error")))
+                .onFailure(Commands.onEventQueue((AsyncFailureHandler) (e, chain) -> {
+                    throw handlerException;
+                }))
+                .build();
+
+        ExecutionException ee = assertThrows(ExecutionException.class,
+                () -> commandExecutor.start(context).get(5, TimeUnit.SECONDS));
+        assertEquals(handlerException, ee.getCause());
+    }
+
+    @Test
+    void testEventQueueCommandThatThrows() {
+        IllegalStateException commandException = new IllegalStateException("Command error");
+
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec(Commands.onEventQueue((AsyncCommand) (ctx, chain) -> {
+                    throw commandException;
+                }))
+                .build();
+
+        ExecutionException ee = assertThrows(ExecutionException.class,
+                () -> commandExecutor.start(context).get(5, TimeUnit.SECONDS));
+        assertEquals(commandException, ee.getCause());
     }
 
     @Test

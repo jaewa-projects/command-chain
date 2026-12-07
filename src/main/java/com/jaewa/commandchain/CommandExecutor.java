@@ -237,8 +237,17 @@ public class CommandExecutor implements AsyncCommand {
         }
 
         ExecutorService.execute(() -> {
-            failureHandler.execute(e, commandChain);
-            log.debug("Failure handler {} executed", failureHandler);
+            try {
+                failureHandler.execute(e, commandChain);
+                log.debug("Failure handler {} executed", failureHandler);
+            } catch (Exception handlerFailure) {
+                // Without this the exception would be lost in the pool thread and the
+                // execution future would never complete.
+                if (handlerFailure != e) {
+                    handlerFailure.addSuppressed(e);
+                }
+                commandChain.fail(handlerFailure);
+            }
         });
 
     }
