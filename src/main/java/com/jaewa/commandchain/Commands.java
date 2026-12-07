@@ -70,7 +70,7 @@ public class Commands {
             try {
                 cmd.execute(ctx);
                 chain.next();
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 chain.fail(e);
             }
         };
@@ -138,7 +138,7 @@ public class Commands {
                 SwingUtilities.invokeLater(() -> {
                     try {
                         cmd.execute(ctx, chain);
-                    } catch (Exception ex) {
+                    } catch (Throwable ex) {
                         chain.fail(ex);
                     }
                 });
@@ -164,7 +164,7 @@ public class Commands {
                 SwingUtilities.invokeLater(() -> {
                     try {
                         h.execute(e, chain);
-                    } catch (Exception ex) {
+                    } catch (Throwable ex) {
                         chain.fail(ex);
                     }
                 });
@@ -219,7 +219,7 @@ public class Commands {
             try {
                 cmd.execute(e);
                 chain.next();
-            } catch (Exception ex) {
+            } catch (Throwable ex) {
                 chain.fail(ex);
             }
         };
@@ -399,7 +399,7 @@ public class Commands {
 
                 try {
                     command.execute(ctx, timeoutChain);
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     timeoutChain.fail(e);
                 }
             }
@@ -445,7 +445,7 @@ public class Commands {
         return (ctx, chain) -> {
             try {
                 cmd.execute(ctx, chain);
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 chain.fail(e);
             }
         };

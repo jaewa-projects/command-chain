@@ -231,6 +231,95 @@ class CommandExecutorTest {
         assertEquals(commandException, ee.getCause());
     }
 
+    // Regression: an Error (not an Exception) thrown by a command or handler escaped the
+    // catch blocks, so the chain was never notified and the execution future hung forever.
+
+    @Test
+    void testCommandThatThrowsError() {
+        AssertionError error = new AssertionError("Command error");
+
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec((Command) ctx -> {
+                    throw error;
+                })
+                .build();
+
+        assertFailsWith(error, commandExecutor);
+    }
+
+    @Test
+    void testAsyncCommandThatThrowsError() {
+        AssertionError error = new AssertionError("Command error");
+
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec((AsyncCommand) (ctx, chain) -> {
+                    throw error;
+                })
+                .build();
+
+        assertFailsWith(error, commandExecutor);
+    }
+
+    @Test
+    void testTimedCommandThatThrowsError() {
+        AssertionError error = new AssertionError("Command error");
+
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec(Commands.withTimeout(5, TimeUnit.SECONDS, (AsyncCommand) (ctx, chain) -> {
+                    throw error;
+                }))
+                .build();
+
+        assertFailsWith(error, commandExecutor);
+    }
+
+    @Test
+    void testEventQueueCommandThatThrowsError() {
+        AssertionError error = new AssertionError("Command error");
+
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec(Commands.onEventQueue((AsyncCommand) (ctx, chain) -> {
+                    throw error;
+                }))
+                .build();
+
+        assertFailsWith(error, commandExecutor);
+    }
+
+    @Test
+    void testFailureHandlerThatThrowsError() {
+        AssertionError error = new AssertionError("Handler error");
+
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec((ctx, chain) -> chain.fail(new RuntimeException("Test error")))
+                .onFailure((FailureHandler) e -> {
+                    throw error;
+                })
+                .build();
+
+        assertFailsWith(error, commandExecutor);
+    }
+
+    @Test
+    void testAsyncFailureHandlerThatThrowsError() {
+        AssertionError error = new AssertionError("Handler error");
+
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec((ctx, chain) -> chain.fail(new RuntimeException("Test error")))
+                .onFailure((AsyncFailureHandler) (e, chain) -> {
+                    throw error;
+                })
+                .build();
+
+        assertFailsWith(error, commandExecutor);
+    }
+
+    private void assertFailsWith(Throwable expected, CommandExecutor commandExecutor) {
+        ExecutionException ee = assertThrows(ExecutionException.class,
+                () -> commandExecutor.start(context).get(5, TimeUnit.SECONDS));
+        assertEquals(expected, ee.getCause());
+    }
+
     @Test
     void testFailureWithHandlerThatRecovers() throws Exception {
         RuntimeException testException = new RuntimeException("Test error");

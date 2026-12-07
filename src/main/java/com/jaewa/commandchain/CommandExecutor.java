@@ -240,7 +240,7 @@ public class CommandExecutor implements AsyncCommand {
             try {
                 failureHandler.execute(e, commandChain);
                 log.debug("Failure handler {} executed", failureHandler);
-            } catch (Exception handlerFailure) {
+            } catch (Throwable handlerFailure) {
                 // Without this the exception would be lost in the pool thread and the
                 // execution future would never complete.
                 if (handlerFailure != e) {
