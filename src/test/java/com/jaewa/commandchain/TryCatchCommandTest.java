@@ -9,13 +9,18 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -459,6 +464,90 @@ class TryCatchCommandTest {
 
         ExecutionException ex = assertThrows(ExecutionException.class, () -> executor.start(context).get(5, TimeUnit.SECONDS));
         assertInstanceOf(IllegalStateException.class, ex.getCause());
+    }
+
+    // Regression: try, catch and finally ran in separate child scopes, so a variable set in the
+    // try block was invisible in catch/finally, and the catch block had no access to the exception.
+
+    @Test
+    void testVariableSetInTryIsVisibleInFinally() throws Exception {
+        AtomicReference<Object> seen = new AtomicReference<>();
+        //@formatter:off
+        CommandExecutor executor = builder
+                .doTry()
+                    .exec(c -> c.set("x", 1))
+                .doFinally()
+                    .exec(c -> seen.set(c.get("x", Integer.class)))
+                .end()
+                .build();
+        //@formatter:on
+
+        executor.start(context).get(5, TimeUnit.SECONDS);
+        assertEquals(1, seen.get());
+    }
+
+    @Test
+    void testCatchSeesTryVariablesAndCaughtException() throws Exception {
+        IOException failure = new IOException("Disk full");
+        AtomicReference<Object> seenVariable = new AtomicReference<>();
+        AtomicReference<Object> seenException = new AtomicReference<>();
+        //@formatter:off
+        CommandExecutor executor = builder
+                .doTry()
+                    .exec(c -> c.set("resource", "r1"))
+                    .exec(c -> { throw failure; })
+                .doCatch(IOException.class)
+                    .exec(c -> {
+                        seenVariable.set(c.get("resource", String.class));
+                        seenException.set(c.get(TryCatchCommand.CAUGHT_EXCEPTION, Throwable.class));
+                    })
+                .end()
+                .build();
+        //@formatter:on
+
+        executor.start(context).get(5, TimeUnit.SECONDS);
+        assertEquals("r1", seenVariable.get());
+        assertSame(failure, seenException.get());
+    }
+
+    @Test
+    void testTryScopeIsNotVisibleAfterTheBlock() throws Exception {
+        AtomicReference<Object> seen = new AtomicReference<>("unset");
+        //@formatter:off
+        CommandExecutor executor = builder
+                .exec(c -> c.set("x", "outer"))
+                .doTry()
+                    .exec(c -> c.set("x", "inner"))
+                .end()
+                .exec(c -> seen.set(c.get("x", String.class)))
+                .build();
+        //@formatter:on
+
+        executor.start(context).get(5, TimeUnit.SECONDS);
+        assertEquals("outer", seen.get());
+    }
+
+    @Test
+    void testTryScopeIsFreshOnEachExecution() throws Exception {
+        AtomicReference<Object> seen = new AtomicReference<>("unset");
+        AtomicInteger runs = new AtomicInteger();
+        //@formatter:off
+        CommandExecutor executor = builder
+                .loop(new ForLoop<Integer>("i", () -> 0, i -> i < 2, i -> i + 1))
+                    .doTry()
+                        .exec(c -> {
+                            if (runs.getAndIncrement() == 1) {
+                                seen.set(c.get("x", String.class));
+                            }
+                            c.set("x", "first");
+                        })
+                    .end()
+                .end()
+                .build();
+        //@formatter:on
+
+        executor.start(context).get(5, TimeUnit.SECONDS);
+        assertNull(seen.get());
     }
 }
 

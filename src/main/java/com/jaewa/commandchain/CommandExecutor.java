@@ -67,6 +67,12 @@ public class CommandExecutor implements AsyncCommand {
 
     private final CommandSource commandSource;
 
+    /**
+     * Whether {@link #start(Context)} wraps the given context in a new child scope.
+     * Only blocks that manage their own scope (e.g. {@link TryCatchCommand}) disable it.
+     */
+    private final boolean createsScope;
+
     private CommandChain activeCommandChain;
 
 
@@ -100,7 +106,7 @@ public class CommandExecutor implements AsyncCommand {
      * as the default command source.
      */
     public CommandExecutor() {
-        this.commandSource = new CommandPipeline();
+        this(new CommandPipeline());
     }
 
     /**
@@ -109,7 +115,19 @@ public class CommandExecutor implements AsyncCommand {
      * @param commandSource the {@link CommandSource} to be used by this executor
      */
     public CommandExecutor(CommandSource commandSource) {
+        this(commandSource, true);
+    }
+
+    /**
+     * Constructs an executor that, when {@code createsScope} is {@code false}, runs its commands
+     * directly on the context passed to {@link #start(Context)} instead of a new child scope.
+     *
+     * @param commandSource the {@link CommandSource} to be used by this executor
+     * @param createsScope  whether to wrap the start context in a new child scope
+     */
+    CommandExecutor(CommandSource commandSource, boolean createsScope) {
         this.commandSource = commandSource;
+        this.createsScope = createsScope;
     }
 
     /**
@@ -181,7 +199,7 @@ public class CommandExecutor implements AsyncCommand {
         if (ctx == null) {
             throw new IllegalArgumentException("Context cannot be null");
         }
-        currentContext = new DefaultContext(ctx);
+        currentContext = createsScope ? new DefaultContext(ctx) : ctx;
         future = new CompletableFuture<>();
         commandSource.init();
         failureHandlerHasHandled = false;

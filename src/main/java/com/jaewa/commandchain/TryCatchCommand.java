@@ -11,8 +11,19 @@ import java.util.Map;
  * - Defining a "try" block using a default executor.
  * - Adding multiple "catch" blocks, each associated with a specific exception type.
  * - Defining an optional "finally" block that executes after the try or catch phase.
+ * <p>
+ * The try, catch and finally blocks of one execution share a single scope: a variable set in
+ * the try block is visible in the catch and finally blocks. As with the other blocks, the scope
+ * is a child of the enclosing context, so variables set inside are not visible after the block.
+ * The exception handled by a catch block is available under {@link #CAUGHT_EXCEPTION}.
  */
 public class TryCatchCommand implements CommandBlock {
+
+    /**
+     * Name of the context variable that holds the exception being handled, visible in the
+     * catch and finally blocks once a catch block has matched.
+     */
+    public static final String CAUGHT_EXCEPTION = "caughtException";
 
     private final CommandExecutor tryExecutor;
     private final Map<Class<? extends Throwable>, CommandExecutor> catchExecutors;
@@ -24,7 +35,7 @@ public class TryCatchCommand implements CommandBlock {
      * Creates a new TryCatchCommand.
      */
     public TryCatchCommand() {
-        tryExecutor = new CommandExecutor();
+        tryExecutor = newBlockExecutor();
         catchExecutors = new HashMap<>();
         this.currentExecutor = tryExecutor;
     }
@@ -48,7 +59,7 @@ public class TryCatchCommand implements CommandBlock {
             throw new IllegalArgumentException("Catch block already exists for exception type: " + exceptionType);
         }
 
-        CommandExecutor catchBlock = new CommandExecutor();
+        CommandExecutor catchBlock = newBlockExecutor();
         catchExecutors.put(exceptionType, catchBlock);
         this.currentExecutor = catchBlock;
     }
@@ -60,8 +71,13 @@ public class TryCatchCommand implements CommandBlock {
         if(this.finallyExecutor != null){
             throw new IllegalArgumentException("Finally block already exists");
         }
-        finallyExecutor = new CommandExecutor();
+        finallyExecutor = newBlockExecutor();
         currentExecutor = finallyExecutor;
+    }
+
+    private static CommandExecutor newBlockExecutor() {
+        // The blocks run directly on the scope created by execute(), so they can share variables.
+        return new CommandExecutor(new CommandPipeline(), false);
     }
 
     @Override
@@ -72,7 +88,8 @@ public class TryCatchCommand implements CommandBlock {
 
     @Override
     public void execute(Context ctx, CommandChain chain) {
-        tryExecutor.start(ctx).whenComplete((r, t) -> handleTryComplete(t, ctx, chain));
+        Context scope = new DefaultContext(ctx);
+        tryExecutor.start(scope).whenComplete((r, t) -> handleTryComplete(t, scope, chain));
     }
 
     /**
@@ -93,6 +110,7 @@ public class TryCatchCommand implements CommandBlock {
     private void handleFailure(Throwable t, Context ctx, CommandChain chain) {
         CommandExecutor catchExecutor = findCatchExecutor(t);
         if (catchExecutor != null) {
+            ctx.set(CAUGHT_EXCEPTION, t);
             catchExecutor.start(ctx)
                     //t is absorbed by catchExecutor
                     .whenComplete((r, tx) -> handleFinally(tx, ctx, chain));

@@ -391,6 +391,23 @@ CommandExecutor.pipelineBuilder()
     .build();
 ```
 
+The `try`, `catch` and `finally` blocks of one `doTry()` share a single scope: a variable set in the try block can be read in the catch and finally blocks (e.g. to release a resource). Like any other block, this scope is a child of the enclosing context, so its variables are not visible after `end()`.
+
+Inside a catch block, the exception being handled is available as `ctx.get(TryCatchCommand.CAUGHT_EXCEPTION, Throwable.class)`:
+
+```java
+CommandExecutor.pipelineBuilder()
+    .doTry()
+        .exec(ctx -> ctx.set("file", openFile()))
+        .exec(ctx -> { throw new IOException("Disk Full"); })
+    .doCatch(IOException.class)
+        .exec(ctx -> log.warn("Recovered", ctx.get(TryCatchCommand.CAUGHT_EXCEPTION, Throwable.class)))
+    .doFinally()
+        .exec(ctx -> close(ctx.get("file", File.class)))
+    .end()
+    .build();
+```
+
 ---
 
 ## Building Blocks
