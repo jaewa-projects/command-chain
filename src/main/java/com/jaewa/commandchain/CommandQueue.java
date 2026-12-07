@@ -17,6 +17,7 @@ public class CommandQueue implements CommandSource{
      * Creates a new CommandQueue.
      */
     public CommandQueue() {
+        // Nothing to initialize: the queue starts empty.
     }
 
     private final Queue<AsyncCommand> queue = new LinkedList<>();
@@ -28,7 +29,8 @@ public class CommandQueue implements CommandSource{
 
     @Override
     public void init() {
-        //do nothing
+        // Nothing to reset: commands are removed from the queue as they run, so a queue
+        // cannot be replayed and there is no position to rewind.
     }
 
     /**

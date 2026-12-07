@@ -67,12 +67,10 @@ public class Commands {
      */
     public static AsyncCommand async(Command cmd) {
         return (ctx, chain) -> {
-            try {
+            runCatching(() -> {
                 cmd.execute(ctx);
                 chain.next();
-            } catch (Throwable e) {
-                chain.fail(e);
-            }
+            }, chain::fail);
         };
     }
 
@@ -135,13 +133,7 @@ public class Commands {
             if (EventQueue.isDispatchThread()) {
                 cmd.execute(ctx, chain);
             } else {
-                SwingUtilities.invokeLater(() -> {
-                    try {
-                        cmd.execute(ctx, chain);
-                    } catch (Throwable ex) {
-                        chain.fail(ex);
-                    }
-                });
+                SwingUtilities.invokeLater(() -> runCatching(() -> cmd.execute(ctx, chain), chain::fail));
             }
         };
     }
@@ -161,13 +153,7 @@ public class Commands {
             if (EventQueue.isDispatchThread()) {
                 h.execute(e, chain);
             } else {
-                SwingUtilities.invokeLater(() -> {
-                    try {
-                        h.execute(e, chain);
-                    } catch (Throwable ex) {
-                        chain.fail(ex);
-                    }
-                });
+                SwingUtilities.invokeLater(() -> runCatching(() -> h.execute(e, chain), chain::fail));
             }
         };
     }
@@ -216,12 +202,10 @@ public class Commands {
      */
     public static AsyncFailureHandler async(FailureHandler cmd) {
         return (e, chain) -> {
-            try {
+            runCatching(() -> {
                 cmd.execute(e);
                 chain.next();
-            } catch (Throwable ex) {
-                chain.fail(ex);
-            }
+            }, chain::fail);
         };
     }
 
@@ -342,11 +326,7 @@ public class Commands {
                         chain.add(command);
                     }
                 };
-                try {
-                    cmd.execute(ctx, loggingChain);
-                } catch (Throwable e) {
-                    loggingChain.fail(e);
-                }
+                runCatching(() -> cmd.execute(ctx, loggingChain), loggingChain::fail);
             }
 
             @Override
@@ -430,11 +410,7 @@ public class Commands {
                     }
                 };
 
-                try {
-                    command.execute(ctx, timeoutChain);
-                } catch (Throwable e) {
-                    timeoutChain.fail(e);
-                }
+                runCatching(() -> command.execute(ctx, timeoutChain), timeoutChain::fail);
             }
 
             @Override
@@ -474,15 +450,40 @@ public class Commands {
         return t;
     }
 
+    /**
+     * Code run by {@link #runCatching(Action, Consumer)}: it may throw anything.
+     */
+    @FunctionalInterface
+    interface Action {
+        @SuppressWarnings("squid:S00112")
+        void run() throws Exception;
+    }
+
+    /**
+     * Runs {@code action} and hands anything it throws, {@link Error}s included, to {@code onFailure}.
+     * <p>
+     * This is the single place where the library catches {@link Throwable}, and it does so on
+     * purpose: a failure must always reach the chain (typically {@code onFailure} is
+     * {@code chain::fail}). An {@code Error} that escaped would be lost in a pool thread and the
+     * execution future would never complete.
+     *
+     * @param action    the code to run
+     * @param onFailure receives whatever {@code action} throws
+     */
+    @SuppressWarnings("java:S1181")
+    static void runCatching(Action action, Consumer<Throwable> onFailure) {
+        try {
+            action.run();
+        } catch (Throwable t) {
+            onFailure.accept(t);
+        }
+    }
+
     static AsyncCommand safe(AsyncCommand cmd) {
         return new AsyncCommand() {
             @Override
             public void execute(Context ctx, CommandChain chain) {
-                try {
-                    cmd.execute(ctx, chain);
-                } catch (Throwable e) {
-                    chain.fail(e);
-                }
+                runCatching(() -> cmd.execute(ctx, chain), chain::fail);
             }
 
             @Override

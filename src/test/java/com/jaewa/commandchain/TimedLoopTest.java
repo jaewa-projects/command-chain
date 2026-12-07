@@ -75,10 +75,7 @@ class TimedLoopTest {
 
         CommandExecutor executor = CommandExecutor.pipelineBuilder()
                 .loop(timedLoop)
-                    .exec(ctx -> {
-                        executionCount.incrementAndGet();
-                        Thread.sleep(5);
-                    })
+                    .exec(ctx -> executionCount.incrementAndGet())
                 .end()
                 .build();
 

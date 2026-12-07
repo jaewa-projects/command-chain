@@ -34,7 +34,7 @@ class ExecutorServiceTest {
     }
 
     @Test
-    void testCustomSupplierIsUsed() throws Exception {
+    void testCustomSupplierIsUsed() {
         AtomicInteger executed = new AtomicInteger();
         ExecutorService.setExecutorSupplier(() -> r -> {
             executed.incrementAndGet();

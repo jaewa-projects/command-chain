@@ -247,39 +247,6 @@ public class CommandExecutor implements AsyncCommand {
         });
     }
 
-    private void fail(Throwable e) {
-
-        if (!failureHandlerHasHandled && failureHandler != null) {
-            failureHandlerHasHandled = true;
-            executeFailAsync(e);
-        } else {
-            future.completeExceptionally(e);
-        }
-    }
-
-    private void executeFailAsync(Throwable e) {
-        SingleUseCommandChain commandChain = new SingleUseCommandChain();
-
-        synchronized (this) {
-            activeCommandChain = commandChain;
-        }
-
-        ExecutorService.execute(() -> {
-            try {
-                failureHandler.execute(e, commandChain);
-                log.debug("Failure handler {} executed", failureHandler);
-            } catch (Throwable handlerFailure) {
-                // Without this the exception would be lost in the pool thread and the
-                // execution future would never complete.
-                if (handlerFailure != e) {
-                    handlerFailure.addSuppressed(e);
-                }
-                commandChain.fail(handlerFailure);
-            }
-        });
-
-    }
-
     @Override
     public void execute(Context ctx, CommandChain chain) {
         start(ctx).thenRun(chain::next)
@@ -361,8 +328,38 @@ public class CommandExecutor implements AsyncCommand {
                 }
 
                 activeCommandChain = null;
-                CommandExecutor.this.fail(e);
+                failExecution(e);
             }
+        }
+
+        /**
+         * Hands the failure to the failure handler, if one is set and has not already handled a
+         * failure of the current command, otherwise completes the execution exceptionally.
+         */
+        private void failExecution(Throwable e) {
+            if (!failureHandlerHasHandled && failureHandler != null) {
+                failureHandlerHasHandled = true;
+                executeFailureHandlerAsync(e);
+            } else {
+                future.completeExceptionally(e);
+            }
+        }
+
+        private void executeFailureHandlerAsync(Throwable e) {
+            SingleUseCommandChain handlerChain = new SingleUseCommandChain();
+            activeCommandChain = handlerChain;
+
+            ExecutorService.execute(() -> Commands.runCatching(() -> {
+                failureHandler.execute(e, handlerChain);
+                log.debug("Failure handler {} executed", failureHandler);
+            }, handlerFailure -> {
+                // Without this the exception would be lost in the pool thread and the
+                // execution future would never complete.
+                if (handlerFailure != e) {
+                    handlerFailure.addSuppressed(e);
+                }
+                handlerChain.fail(handlerFailure);
+            }));
         }
 
         @Override

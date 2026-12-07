@@ -469,12 +469,15 @@ class CommandExecutorTest {
     // interrupted forever and made every later execution with it fail immediately.
     @Test
     void testContextIsReusableAfterInterrupt() throws Exception {
+        CompletableFuture<Void> release = new CompletableFuture<>();
         CommandExecutor executor = CommandExecutor.pipelineBuilder()
-                .exec(ctx -> Thread.sleep(200))
+                .exec(Commands.async(release))
+                .exec((ctx, chain) -> chain.next())
                 .build();
 
         CompletableFuture<Void> first = executor.start(context);
         executor.interrupt();
+        release.complete(null);
         ExecutionException ee = assertThrows(ExecutionException.class, () -> first.get(5, TimeUnit.SECONDS));
         assertInstanceOf(CommandInterruptedException.class, ee.getCause());
 

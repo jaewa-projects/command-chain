@@ -30,9 +30,10 @@ public class ExecutorService {
 
     private static final AtomicInteger THREAD_COUNTER = new AtomicInteger();
 
-    private static volatile Supplier<Executor> executorSupplier = DEFAULT_SUPPLIER;
+    // Both fields are guarded by the class lock (see getExecutor and setExecutorSupplier).
+    private static Supplier<Executor> executorSupplier = DEFAULT_SUPPLIER;
 
-    private static volatile Executor executor = null;
+    private static Executor executor = null;
 
     private ExecutorService() {
     }
@@ -45,18 +46,11 @@ public class ExecutorService {
         });
     }
 
-    private static Executor getExecutor() {
-        Executor current = executor;
-        if (current == null) {
-            synchronized (ExecutorService.class) {
-                current = executor;
-                if (current == null) {
-                    current = executorSupplier.get();
-                    executor = current;
-                }
-            }
+    private static synchronized Executor getExecutor() {
+        if (executor == null) {
+            executor = executorSupplier.get();
         }
-        return current;
+        return executor;
     }
 
     /**

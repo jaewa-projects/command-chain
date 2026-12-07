@@ -1,5 +1,6 @@
 package com.jaewa.commandchain;
 
+import com.jaewa.commandchain.builders.ChoiceBuilder;
 import com.jaewa.commandchain.builders.MainExecutorBuilder;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -153,22 +154,22 @@ class ChoiceCommandTest {
     // NullPointerException.
     @Test
     void testAddingCommandsBeforeAnyBranchIsRejected() {
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
-                () -> builder.choice().exec(command1));
+        ChoiceBuilder<MainExecutorBuilder> choice = builder.choice();
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> choice.exec(command1));
         assertTrue(ex.getMessage().contains("when()"));
     }
 
     // Regression: a when() after otherwise() was silently accepted, but could never be selected.
     @Test
     void testWhenAfterOtherwiseIsRejected() {
-        assertThrows(IllegalStateException.class,
-                () -> builder.choice().otherwise().exec(command1).end().when(ctx -> true));
+        ChoiceBuilder<MainExecutorBuilder> choice = builder.choice().otherwise().exec(command1).end();
+        assertThrows(IllegalStateException.class, () -> choice.when(ctx -> true));
     }
 
     @Test
     void testSecondOtherwiseIsRejected() {
-        assertThrows(IllegalStateException.class,
-                () -> builder.choice().otherwise().exec(command1).end().otherwise());
+        ChoiceBuilder<MainExecutorBuilder> choice = builder.choice().otherwise().exec(command1).end();
+        assertThrows(IllegalStateException.class, choice::otherwise);
     }
 
     @Test
@@ -195,7 +196,8 @@ class ChoiceCommandTest {
 
     @Test
     void testManualAddBeforeAnyBranchIsRejected() {
-        assertThrows(IllegalStateException.class, () -> new ChoiceCommand().add(command1));
+        ChoiceCommand choice = new ChoiceCommand();
+        assertThrows(IllegalStateException.class, () -> choice.add(command1));
     }
 
     @Test
