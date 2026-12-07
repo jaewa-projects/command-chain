@@ -291,19 +291,26 @@ CommandExecutor executor = CommandExecutor.pipelineBuilder()
 
 CompletableFuture<Void> future = executor.start(new DefaultContext());
 
-future.thenRun(() -> System.out.println("Chain finished successfully"));
-future.exceptionally(ex -> {
-    // CompletableFuture wraps the original exception in a CompletionException
-    Throwable originalCause = ex.getCause() != null ? ex.getCause() : ex;
-    System.err.println("Chain failed: " + originalCause.getMessage());
-    return null;
+future.whenComplete((result, ex) -> {
+    if (ex == null) {
+        System.out.println("Chain finished successfully");
+    } else {
+        // Callbacks registered directly on the returned future receive the original exception
+        System.err.println("Chain failed: " + ex.getMessage());
+    }
 });
 ```
 The `start()` method returns a `CompletableFuture` that:
 -   **Completes successfully** when the entire chain finishes without errors.
 -   **Completes with an exception** if `chain.fail(throwable)` is called somewhere in the chain and the error is not handled (e.g., via `onFailure` with `chain.next()` or a `doCatch` block).
 
-Note that since `CompletableFuture` is used, the exception passed to `exceptionally` or `handle` is typically a `java.util.concurrent.ExecutionException`. You can retrieve the original error thrown by your command using `ex.getCause()`.
+How the original error reaches you depends on how you consume the future:
+
+-   `whenComplete`, `handle` or `exceptionally` registered **directly on the returned future** receive the original exception.
+-   `get()` throws an `ExecutionException` and `join()` a `CompletionException`: the original exception is `ex.getCause()`.
+-   Callbacks on a **dependent stage** (e.g. `future.thenRun(...).exceptionally(...)`) receive a `CompletionException` wrapping the original exception.
+
+An executor runs **one execution at a time**: calling `start()` (or `startContinuous()`) while a previous execution has not completed throws `IllegalStateException`. Once the returned future completes, the same executor can be started again.
 
 ### Nested Executors (Sub-blocks)
 
@@ -322,6 +329,8 @@ CommandExecutor main = CommandExecutor.pipelineBuilder()
 
 main.start(new DefaultContext());
 ```
+
+Since an executor runs one execution at a time, the same sub-block instance cannot run concurrently: if it is already running when the enclosing chain reaches it, the chain fails with `IllegalStateException`.
 
 ---
 
@@ -354,6 +363,12 @@ CommandExecutor.pipelineBuilder()
     .start(new DefaultContext());
 ```
 
+### Interruption
+
+`executor.interrupt()`, or `ctx.interrupt()` called by a command, stops the running chain before its next command: the future completes exceptionally with `CommandInterruptedException`. The interruption propagates through all the scopes of the running chain, including nested blocks, but **not** into the context you passed to `start()`, which stays reusable for later executions. Conversely, interrupting that context interrupts every chain started with it.
+
+`DefaultContext` is thread-safe: commands and their asynchronous callbacks can read and write it from any thread.
+
 ---
 
 ## Error Handling
@@ -362,15 +377,18 @@ CommandExecutor.pipelineBuilder()
 
 You can define an error handler for the executor using `onFailure()`. The handler can receive the exception and the `CommandChain`.
 
-- **`chain.next()`**: Swallows the error and allows execution to continue without errors.
-- **`chain.fail(ex)`**: Propagates the error or throws a new one.
+- **`chain.next()`**: Swallows the error and **resumes the chain from the command after the failed one**.
+- **`chain.fail(ex)`**: Propagates the error or a new one: the executor's future completes exceptionally.
+- **Throwing** from the handler is equivalent to `chain.fail(...)` with the thrown exception; the original error is attached to it as suppressed.
+
+The handler is invoked again for each later command that fails.
 
 ```java
 CommandExecutor.pipelineBuilder()
     .exec(ctx -> { throw new RuntimeException("Oops"); })
     .onFailure((ex, chain) -> {
         System.out.println("Handling error: " + ex.getMessage());
-        chain.next(); // Chain finishes cleanly
+        chain.next(); // Continues with the commands after the failed one
     })
     .build();
 ```
@@ -497,7 +515,8 @@ executor.add(ctx -> System.out.println("Dynamic command 1"));
 
 // Check status
 if (status.isDone()) {
-    // This happens if someone calls executor.interrupt()
+    // All commands added so far have been executed (or the execution failed or was interrupted).
+    // Adding a new command resumes the execution and resets the status.
 }
 ```
 
