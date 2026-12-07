@@ -672,6 +672,44 @@ class CommandExecutorTest {
         verifyNoMoreInteractions(command1, command2);
     }
 
+    // Regression: starting an executor that was still running overwrote its execution state,
+    // so the first execution's future never completed.
+    @Test
+    void testStartWhileRunningIsRejected() throws Exception {
+        CompletableFuture<Void> release = new CompletableFuture<>();
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec(Commands.async(release))
+                .build();
+
+        CompletableFuture<Void> first = commandExecutor.start(context);
+
+        assertThrows(IllegalStateException.class, () -> commandExecutor.start(context));
+        assertThrows(IllegalStateException.class, () -> commandExecutor.startContinuous(context));
+
+        release.complete(null);
+        first.get(5, TimeUnit.SECONDS);
+
+        // Once completed, the executor can be started again.
+        commandExecutor.start(context).get(5, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void testNestedExecutorAlreadyRunningFailsTheChain() {
+        CompletableFuture<Void> release = new CompletableFuture<>();
+        CommandExecutor inner = CommandExecutor.pipelineBuilder()
+                .exec(Commands.async(release))
+                .build();
+        inner.start(context);
+
+        CommandExecutor outer = CommandExecutor.pipelineBuilder()
+                .exec(inner)
+                .build();
+
+        ExecutionException ee = assertThrows(ExecutionException.class, () -> outer.start(context).get(5, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, ee.getCause());
+        release.complete(null);
+    }
+
     @Test
     void testQueueBuilderNoReexecution() throws Exception {
 

@@ -161,9 +161,11 @@ public class CommandExecutor implements AsyncCommand {
      * @return a {@link CompletableFuture} that completes when the
      * command chain execution is finished, either successfully
      * or with an exception.
+     * @throws IllegalStateException if a previous execution of this executor has not completed yet:
+     *                               an executor runs one execution at a time
      */
     public CompletableFuture<Void> start(Context ctx) {
-        return startImpl(ctx);
+        return startImpl(ctx, false);
     }
 
     /**
@@ -188,17 +190,25 @@ public class CommandExecutor implements AsyncCommand {
      * @return a {@link Future} representing the lifecycle of the continuous execution
      * process, enabling control and observation over its asynchronous behavior,
      * such as checking completion or handling interruptions.
+     * @throws IllegalStateException if a previous execution of this executor has not completed yet
      */
     public Future<Void> startContinuous(Context ctx) {
-        continuous = true;
-        startImpl(ctx);
+        startImpl(ctx, true);
         return new ContinuousFuture();
     }
 
-    private CompletableFuture<Void> startImpl(Context ctx) {
+    private synchronized CompletableFuture<Void> startImpl(Context ctx, boolean continuousMode) {
         if (ctx == null) {
             throw new IllegalArgumentException("Context cannot be null");
         }
+        if (future != null && !future.isDone()) {
+            // The execution state (context, future, position in the command source) is held by
+            // this instance: a second concurrent execution would overwrite it and the first
+            // future would never complete.
+            throw new IllegalStateException("CommandExecutor is already running: "
+                    + "wait for the current execution to complete before starting it again");
+        }
+        continuous = continuousMode;
         currentContext = createsScope ? new DefaultContext(ctx) : ctx;
         future = new CompletableFuture<>();
         commandSource.init();
