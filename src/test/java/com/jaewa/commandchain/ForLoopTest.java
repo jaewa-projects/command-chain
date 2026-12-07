@@ -99,4 +99,20 @@ class ForLoopTest {
         verify(innerCommand, times(6)).execute(any(Context.class), any());
 
     }
+
+    // Regression: an empty body completes synchronously, and chaining the next iteration
+    // with thenRun recursed once per iteration until StackOverflowError.
+    @Test
+    void testForLoopWithEmptyBodyAndManyIterations() throws Exception {
+        ForLoop<Integer> forLoop = new ForLoop<>("i", () -> 0, i -> i < 200_000, i -> i + 1);
+
+        CommandExecutor executor = CommandExecutor.pipelineBuilder()
+                .loop(forLoop)
+                .end()
+                .build();
+
+        executor.start(new DefaultContext()).get(10, TimeUnit.SECONDS);
+
+        assertEquals(200_000, forLoop.getValue());
+    }
 }

@@ -1,5 +1,7 @@
 package com.jaewa.commandchain;
 
+import java.util.concurrent.CompletableFuture;
+
 /**
  * Abstract base class for loop implementations.
  * It manages the loop executor and provides the framework for iterative execution.
@@ -46,8 +48,16 @@ public abstract class AbstractLoop implements Loop, CommandBlock {
     }
 
     private void doIteration(Context ctx, CommandChain chain) {
-        if (hasNext()) {
-            loopExecutor.start(ctx)
+        while (hasNext()) {
+            CompletableFuture<Void> iteration = loopExecutor.start(ctx);
+            if (iteration.isDone() && !iteration.isCompletedExceptionally()) {
+                // The body completed synchronously (e.g. an empty body): iterate in place.
+                // Chaining with thenRun here would recurse once per iteration and
+                // eventually overflow the stack.
+                next();
+                continue;
+            }
+            iteration
                     .thenRun(() -> {
                         next();
                         doIteration(ctx, chain);
@@ -56,9 +66,9 @@ public abstract class AbstractLoop implements Loop, CommandBlock {
                         chain.fail(Commands.unwrap(e));
                         return null;
                     });
-        } else {
-            chain.next();
+            return;
         }
+        chain.next();
     }
 
     @Override
