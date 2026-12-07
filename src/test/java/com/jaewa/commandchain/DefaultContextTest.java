@@ -55,17 +55,20 @@ class DefaultContextTest {
     }
 
     @Test
-    void testInterruptPropagation() {
-        DefaultContext parent = new DefaultContext();
-        DefaultContext child = new DefaultContext(parent);
+    void testInterruptPropagatesUpToTheRootExcluded() {
+        DefaultContext root = new DefaultContext();
+        DefaultContext scope = new DefaultContext(root);
+        DefaultContext child = new DefaultContext(scope);
 
-        assertFalse(parent.isInterrupted());
+        assertFalse(scope.isInterrupted());
         assertFalse(child.isInterrupted());
 
         child.interrupt();
 
         assertTrue(child.isInterrupted());
-        assertTrue(parent.isInterrupted());
+        assertTrue(scope.isInterrupted());
+        // The root context belongs to the caller and must not be modified.
+        assertFalse(root.isInterrupted());
     }
     
     @Test

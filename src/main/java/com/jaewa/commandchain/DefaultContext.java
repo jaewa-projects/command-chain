@@ -51,14 +51,22 @@ public class DefaultContext implements Context {
 
     /**
      * Marks the current context as interrupted.
-     * If a parent context exists, it will also be marked as interrupted.
+     * <p>
+     * The interruption propagates up through the scopes created by the executors, so the whole
+     * running chain stops, but never into the root context passed to
+     * {@link CommandExecutor#start(Context)}: that context belongs to the caller and must stay
+     * reusable. Child scopes see the interruption through {@link #isInterrupted()}.
      */
     @Override
     public void interrupt() {
         interrupted = true;
-        if(parent != null){
+        if (parent instanceof DefaultContext && !((DefaultContext) parent).isRoot()) {
             parent.interrupt();
         }
+    }
+
+    private boolean isRoot() {
+        return parent == null;
     }
 
 }

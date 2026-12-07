@@ -1,9 +1,11 @@
 package com.jaewa.commandchain;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,6 +16,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -457,7 +461,40 @@ class CommandExecutorTest {
         executor.start(context);
 
         executor.interrupt();
-        assertTrue(context.isInterrupted());
+        assertTrue(executor.getCurrentContext().isInterrupted());
+        assertFalse(context.isInterrupted());
+    }
+
+    // Regression: interrupt() propagated into the caller's context, which then stayed
+    // interrupted forever and made every later execution with it fail immediately.
+    @Test
+    void testContextIsReusableAfterInterrupt() throws Exception {
+        CommandExecutor executor = CommandExecutor.pipelineBuilder()
+                .exec(ctx -> Thread.sleep(200))
+                .build();
+
+        CompletableFuture<Void> first = executor.start(context);
+        executor.interrupt();
+        ExecutionException ee = assertThrows(ExecutionException.class, () -> first.get(5, TimeUnit.SECONDS));
+        assertInstanceOf(CommandInterruptedException.class, ee.getCause());
+
+        assertFalse(context.isInterrupted());
+        executor.start(context).get(5, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void testInterruptFromNestedBlockStopsTheWholeChain() {
+        AtomicBoolean afterBlock = new AtomicBoolean();
+        CommandExecutor executor = CommandExecutor.pipelineBuilder()
+                .loop(new ForLoop<Integer>("i", () -> 0, i -> i < 1, i -> i + 1))
+                    .exec(Context::interrupt)
+                .end()
+                .exec(ctx -> afterBlock.set(true))
+                .build();
+
+        assertThrows(ExecutionException.class, () -> executor.start(context).get(5, TimeUnit.SECONDS));
+        assertFalse(afterBlock.get());
+        assertFalse(context.isInterrupted());
     }
 
     @Test
