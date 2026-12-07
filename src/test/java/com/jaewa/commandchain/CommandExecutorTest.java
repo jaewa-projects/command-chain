@@ -1096,4 +1096,59 @@ class CommandExecutorTest {
         verifyNoMoreInteractions(command1, command2, failureHandler, command3);
     }
 
+    @Test
+    void testAddFromAChainThatIsNoLongerActiveIsIgnored() throws Exception {
+        AtomicReference<CommandChain> command1Chain = new AtomicReference<>();
+        AsyncCommand late = mock(AsyncCommand.class);
+
+        CommandExecutor commandExecutor = CommandExecutor.pipelineBuilder()
+                .exec((ctx, chain) -> {
+                    command1Chain.set(chain);
+                    chain.next();
+                })
+                .build();
+
+        commandExecutor.start(context).get(5, TimeUnit.SECONDS);
+        command1Chain.get().add(late);
+
+        // A second run must not execute the command added through the stale chain.
+        commandExecutor.start(context).get(5, TimeUnit.SECONDS);
+        verifyNoMoreInteractions(late);
+    }
+
+    @Test
+    void testAddFromTheActiveChainRunsTheCommand() throws Exception {
+        AtomicBoolean addedRan = new AtomicBoolean();
+
+        CommandExecutor commandExecutor = CommandExecutor.queueBuilder()
+                .exec((ctx, chain) -> {
+                    chain.add(Commands.async((Command) c -> addedRan.set(true)));
+                    chain.next();
+                })
+                .build();
+
+        commandExecutor.start(context).get(5, TimeUnit.SECONDS);
+        assertTrue(addedRan.get());
+    }
+
+    @Test
+    void testContinuousFutureDelegatesToTheCurrentExecution() throws Exception {
+        CompletableFuture<Void> release = new CompletableFuture<>();
+        CommandExecutor commandExecutor = CommandExecutor.queueBuilder()
+                .exec(Commands.async(release))
+                .build();
+
+        Future<Void> status = commandExecutor.startContinuous(context);
+        assertFalse(status.isDone());
+        assertFalse(status.isCancelled());
+
+        release.complete(null);
+        assertNull(status.get());
+        assertTrue(status.isDone());
+
+        commandExecutor.add((ctx, chain) -> { });
+        assertFalse(status.isDone());
+        assertTrue(status.cancel(true));
+        assertTrue(status.isCancelled());
+    }
 }

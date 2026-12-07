@@ -1,6 +1,7 @@
 package com.jaewa.commandchain;
 
 import com.jaewa.commandchain.builders.MainExecutorBuilder;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -10,9 +11,15 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -114,5 +121,53 @@ class ForLoopTest {
         executor.start(new DefaultContext()).get(10, TimeUnit.SECONDS);
 
         assertEquals(200_000, forLoop.getValue());
+    }
+
+    @Test
+    void testManualLoopWithoutVariableName() throws Exception {
+        AtomicInteger iterations = new AtomicInteger();
+        ForLoop<Integer> loop = new ForLoop<>(null, () -> 0, i -> i < 3, i -> i + 1);
+        loop.add(Commands.async((Command) ctx -> iterations.incrementAndGet()));
+
+        Context context = mock(Context.class);
+        CommandExecutor executor = new CommandExecutor();
+        executor.add(loop);
+        executor.start(context).get(5, TimeUnit.SECONDS);
+
+        assertEquals(3, iterations.get());
+        verify(context, never()).set(any(), any());
+    }
+
+    @Test
+    void testLoopFailsWhenTheContextIsAlreadyInterrupted() {
+        ForLoop<Integer> loop = new ForLoop<>("i", () -> 0, i -> i < 3, i -> i + 1);
+        DefaultContext context = new DefaultContext();
+        context.interrupt();
+        CommandChain chain = mock(CommandChain.class);
+
+        loop.execute(context, chain);
+
+        verify(chain, timeout(5_000)).fail(isA(CommandInterruptedException.class));
+        verify(chain, never()).next();
+    }
+
+    @Test
+    void testLoopBodyFailureStopsTheLoop() {
+        AtomicInteger iterations = new AtomicInteger();
+        IllegalStateException failure = new IllegalStateException();
+        CommandExecutor executor = CommandExecutor.pipelineBuilder()
+                .loop(new ForLoop<Integer>("i", () -> 0, i -> i < 5, i -> i + 1))
+                    .exec(ctx -> {
+                        if (iterations.incrementAndGet() == 2) {
+                            throw failure;
+                        }
+                    })
+                .end()
+                .build();
+
+        ExecutionException ee = assertThrows(ExecutionException.class,
+                () -> executor.start(new DefaultContext()).get(5, TimeUnit.SECONDS));
+        assertSame(failure, ee.getCause());
+        assertEquals(2, iterations.get());
     }
 }

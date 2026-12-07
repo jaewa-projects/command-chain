@@ -29,8 +29,17 @@ public class ChoiceCommand implements CommandBlock {
      *
      * @param condition the predicate to evaluate against the {@link Context}; if the predicate evaluates
      *                  to {@code true}, the associated commands will be executed. Must not be {@code null}.
+     * @throws IllegalStateException if the "otherwise" branch has already been defined
      */
     public void when(Predicate<Context> condition) {
+        if (otherwiseDefined) {
+            // otherwise() matches every context, so a branch after it could never be selected.
+            throw new IllegalStateException("when() cannot follow otherwise(): the branch would be unreachable");
+        }
+        addBranch(condition);
+    }
+
+    private void addBranch(Predicate<Context> condition) {
         currentExecutor = new CommandExecutor();
         branches.add(Pair.of(condition, currentExecutor));
     }
@@ -46,12 +55,11 @@ public class ChoiceCommand implements CommandBlock {
      * @throws IllegalStateException if the "otherwise" branch has already been defined
      */
     public void otherwise() {
-        if(!otherwiseDefined) {
-            otherwiseDefined = true;
-            when(context -> true);
-        }else{
+        if (otherwiseDefined) {
             throw new IllegalStateException("Otherwise branch already defined");
         }
+        addBranch(context -> true);
+        otherwiseDefined = true;
     }
 
     /**
@@ -63,10 +71,7 @@ public class ChoiceCommand implements CommandBlock {
      * @throws IllegalStateException if no branch has been initialized using the {@code when} method.
      */
     public void add(AsyncCommand cmd) {
-        if (currentExecutor == null) {
-            throw new IllegalStateException("IfCommand is not initialized");
-        }
-        currentExecutor.add(cmd);
+        getBlockCommandExecutor().add(cmd);
     }
 
     @Override
@@ -85,8 +90,17 @@ public class ChoiceCommand implements CommandBlock {
         chain.next();
     }
 
+    /**
+     * Returns the executor of the branch being defined.
+     *
+     * @return the executor of the last branch defined with {@code when} or {@code otherwise}
+     * @throws IllegalStateException if no branch has been defined yet
+     */
     @Override
     public CommandExecutor getBlockCommandExecutor() {
+        if (currentExecutor == null) {
+            throw new IllegalStateException("No branch defined: call when() or otherwise() before adding commands");
+        }
         return currentExecutor;
     }
 }

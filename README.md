@@ -25,7 +25,7 @@ Add the following dependency to your `pom.xml`:
 <dependency>
     <groupId>com.jaewa</groupId>
     <artifactId>command-chain</artifactId>
-    <version>1.2.0</version>
+    <version>1.3.0</version>
 </dependency>
 ```
 
@@ -50,9 +50,11 @@ The library provides two fundamental ways to define steps in your workflow: `Asy
 ```java
 @FunctionalInterface
 public interface AsyncCommand {
-    void execute(Context ctx, CommandChain chain) throws Exception;
+    void execute(Context ctx, CommandChain chain);
 }
 ```
+
+Since `execute` declares no checked exceptions, an `AsyncCommand` that calls code throwing checked exceptions must catch them (or use a `Command`, see below). Unchecked exceptions and errors thrown by `execute` are caught by the executor and fail the chain.
 
 An `AsyncCommand` is **not asynchronous by itself**—it simply receives the execution context (`Context`) and the flow controller (`CommandChain`). However, **it is what enables the algorithm execution to become asynchronous**. The chain execution stops at this step until the command explicitly signals completion by calling `chain.next()` or reports an error via `chain.fail(throwable)`.
 
@@ -100,8 +102,8 @@ Conceptually, the adaptation works as follows:
     try {
         cmd.execute(ctx);
         chain.next(); // Automatically advances on success
-    } catch (Exception e) {
-        chain.fail(e); // Automatically fails on exception
+    } catch (Throwable e) {
+        chain.fail(e); // Automatically fails on exception (or error)
     }
 }
 ```
@@ -114,16 +116,18 @@ The true power of `AsyncCommand` becomes evident when performing asynchronous or
 // Using an AsyncCommand with an asynchronous service
 (ctx, chain) -> {
     externalService.callAsync(data)
-        .thenAccept(result -> {
-            ctx.set("result", result);
-            chain.next(); // Continue to next step ONLY when API returns
-        })
-        .exceptionally(ex -> {
-            chain.fail(ex); // Signal failure if API fails
-            return null;
+        .whenComplete((result, ex) -> {
+            if (ex != null) {
+                chain.fail(ex); // Signal failure if API fails
+            } else {
+                ctx.set("result", result);
+                chain.next(); // Continue to next step ONLY when API returns
+            }
         });
 }
 ```
+
+Prefer `whenComplete` or `handle` on the service's own future over `thenAccept(...).exceptionally(...)`: on a dependent stage the exception arrives wrapped in a `CompletionException`, and passing the wrapper to `chain.fail` would prevent `doCatch` blocks from matching the original exception type.
 
 Or using `handle`:
 ```java
@@ -253,32 +257,34 @@ The `exec()` method (available on the builder) can receive:
 -   **`Command` (`ctx -> ...`)**: Executed synchronously. The builder automatically adapts it into an `AsyncCommand` (via `Commands.async(cmd)`) which calls `chain.next()` upon completion and `chain.fail(e)` if an exception occurs.
 -   **`AsyncCommand` (`(ctx, chain) -> ...`)**: Gives explicit flow control. Progression requires calling `chain.next()`, while errors are reported via `chain.fail(e)`.
 -   **`CompletableFuture<?>`** (via `Commands.async(future)` / `async(future)`): Wraps the future into an `AsyncCommand`. When the future completes normally, `chain.next()` is called automatically; when it completes exceptionally, `chain.fail(e)` is called automatically.
--   **`Runnable`** (via `Commands.async(runnable)` or `wiretap(runnable)`): Can be adapted into an `AsyncCommand` or run as an independent side-effect.
+-   **`Runnable`** (via `Commands.async(runnable)` or `wireTap(runnable)`): Can be adapted into an `AsyncCommand` or run as an independent side-effect.
 
 ### Wiretap (Side-effects)
 
-The `wiretap()` method allows you to inject side-effects into the chain without interfering with the main execution flow. It takes a `Runnable` that is executed in a parallel thread, while the system immediately moves to the next command without waiting. This is perfect for logging, metrics, or monitoring.
+The `wireTap()` method allows you to inject side-effects into the chain without interfering with the main execution flow. It takes a `Runnable` that is executed in a parallel thread, while the system immediately moves to the next command without waiting. This is perfect for logging, metrics, or monitoring.
 
 ```java
 CommandExecutor.pipelineBuilder()
     .exec(ctx -> ctx.set("status", "processing"))
-    .wiretap(() -> logger.info("Status set to processing"))
+    .wireTap(() -> logger.info("Status set to processing"))
     .exec(someAsyncCommand)
     .build();
 ```
 
-Additionally, `Commands.wireTap(Function<Context, T>, Consumer<T>)` can be passed to `exec(...)` to extract data from the `Context` and process it asynchronously as a side-effect without delaying the chain progression:
+Additionally, `wireTap(Function<Context, T>, Consumer<T>)` extracts data from the `Context` and processes it asynchronously as a side-effect without delaying the chain progression. The data is extracted before the chain moves on, so later commands cannot change what the consumer receives:
 
 ```java
 CommandExecutor.pipelineBuilder()
     .exec(ctx -> ctx.set("orderId", "12345"))
-    .exec(Commands.wireTap(
+    .wireTap(
         ctx -> ctx.get("orderId", String.class),
         orderId -> analyticsService.trackOrder(orderId)
-    ))
+    )
     .exec(someAsyncCommand)
     .build();
 ```
+
+The same decorator is available as `Commands.wireTap(...)`, to be passed to `exec(...)`.
 
 ### CommandExecutor as the Engine
 
@@ -439,9 +445,9 @@ The builder supports `loop(AbstractLoop)`. Native implementations include:
 
 ```java
 CommandExecutor.pipelineBuilder()
-    .loop(new ForLoop<>("i", () -> 0, i -> i < 5, i -> i + 1))
+    .loop(new ForLoop<Integer>("i", () -> 0, i -> i < 5, i -> i + 1))
         .exec(ctx -> {
-            ForLoop<Integer> loop = ctx.get("i", ForLoop.class);
+            ForLoop<?> loop = ctx.get("i", ForLoop.class);
             System.out.println("Iteration: " + loop.getValue());
         })
     .end()
@@ -484,18 +490,19 @@ Example:
 ```java
 import static com.jaewa.commandchain.Commands.*;
 
-builder.exec(onEventQueue(ctx -> label.setText("Updating UI...")))
+builder.exec(onEventQueue((Command) ctx -> label.setText("Updating UI...")))
        .exec(wireTap(() -> logger.info("Step reached")))
        .exec(wireTap(ctx -> ctx.get("userId", String.class), id -> metrics.recordUser(id)))
        .exec(logged("FetchData", async(api::call)))
        .exec(withTimeout(5, TimeUnit.SECONDS, (ctx, chain) -> {
            // Asynchronous task that must call chain.next() or fail() within 5 seconds
-           api.fetchDataAsync().thenAccept(result -> {
-               ctx.set("data", result);
-               chain.next();
-           }).exceptionally(ex -> {
-               chain.fail(ex);
-               return null;
+           api.fetchDataAsync().whenComplete((result, ex) -> {
+               if (ex != null) {
+                   chain.fail(ex);
+               } else {
+                   ctx.set("data", result);
+                   chain.next();
+               }
            });
        }));
 ```
@@ -511,7 +518,10 @@ CommandExecutor executor = new CommandExecutor();
 Future<Void> status = executor.startContinuous(new DefaultContext());
 
 // Add commands at runtime
-executor.add(ctx -> System.out.println("Dynamic command 1"));
+executor.add((ctx, chain) -> {
+    System.out.println("Dynamic command 1");
+    chain.next();
+});
 
 // Check status
 if (status.isDone()) {
@@ -528,10 +538,15 @@ The `startContinuous` method returns a `Future` that allows you to monitor the e
 
 If you prefer not to use the builder, you can configure the `CommandExecutor` manually.
 
+`CommandExecutor.add()`, as well as `add()` on loops, `ChoiceCommand` and `TryCatchCommand`, accepts only `AsyncCommand`: either write a `(ctx, chain) -> ...` lambda that calls `chain.next()`, or wrap a synchronous `Command` with `Commands.async((Command) ctx -> ...)`. The cast is needed because `async` is also overloaded for `FailureHandler`, which has the same lambda shape.
+
 ### Simple Chain
 ```java
 CommandExecutor executor = new CommandExecutor(new CommandPipeline());
-executor.add(ctx -> System.out.println("Manual Step 1"));
+executor.add((ctx, chain) -> {
+    System.out.println("Manual Step 1");
+    chain.next();
+});
 executor.add((ctx, chain) -> {
     CompletableFuture.runAsync(() -> {
         System.out.println("Manual Step 2");
@@ -545,18 +560,23 @@ executor.start(new DefaultContext());
 ```java
 CommandExecutor executor = new CommandExecutor();
 ForLoop<Integer> loop = new ForLoop<>("i", () -> 0, i -> i < 3, i -> i + 1);
-loop.add(ctx -> System.out.println("Manual Loop Iteration"));
+loop.add(Commands.async((Command) ctx -> System.out.println("Manual Loop Iteration")));
 executor.add(loop);
 executor.start(new DefaultContext());
 ```
 
 ### Manual Try-Catch
 ```java
+CommandExecutor executor = new CommandExecutor();
 TryCatchCommand tryCatch = new TryCatchCommand();
-tryCatch.add(ctx -> { throw new RuntimeException("Error"); });
+tryCatch.add((ctx, chain) -> { throw new RuntimeException("Error"); });
 tryCatch.doCatch(RuntimeException.class);
-tryCatch.add(ctx -> System.out.println("Caught!"));
+tryCatch.add((ctx, chain) -> {
+    System.out.println("Caught!");
+    chain.next();
+});
 executor.add(tryCatch);
+executor.start(new DefaultContext());
 ```
 
 ---

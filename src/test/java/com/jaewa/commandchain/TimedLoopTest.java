@@ -88,4 +88,9 @@ class TimedLoopTest {
 
         assertEquals(executionCount.get(), timedLoop.getCycle());
     }
+
+    @Test
+    void testGetDuration() {
+        assertEquals(500, new TimedLoop("timer", 500).getDuration());
+    }
 }

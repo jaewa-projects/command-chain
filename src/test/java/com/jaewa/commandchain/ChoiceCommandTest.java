@@ -10,6 +10,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
@@ -147,5 +149,76 @@ class ChoiceCommandTest {
         verify(command3, never()).execute(any(), any());
     }
 
+    // Regression: adding commands to a choice before any branch was defined threw a bare
+    // NullPointerException.
+    @Test
+    void testAddingCommandsBeforeAnyBranchIsRejected() {
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> builder.choice().exec(command1));
+        assertTrue(ex.getMessage().contains("when()"));
+    }
 
+    // Regression: a when() after otherwise() was silently accepted, but could never be selected.
+    @Test
+    void testWhenAfterOtherwiseIsRejected() {
+        assertThrows(IllegalStateException.class,
+                () -> builder.choice().otherwise().exec(command1).end().when(ctx -> true));
+    }
+
+    @Test
+    void testSecondOtherwiseIsRejected() {
+        assertThrows(IllegalStateException.class,
+                () -> builder.choice().otherwise().exec(command1).end().otherwise());
+    }
+
+    @Test
+    void testManualChoice() throws Exception {
+        ChoiceCommand choice = new ChoiceCommand();
+        choice.when(ctx -> ctx.get("flag", Boolean.class));
+        choice.add(command1);
+        choice.otherwise();
+        choice.add(command2);
+
+        doAnswer(invocation -> {
+            ((CommandChain) invocation.getArgument(1)).next();
+            return null;
+        }).when(command2).execute(any(), any());
+
+        context.set("flag", false);
+        CommandExecutor executor = new CommandExecutor();
+        executor.add(choice);
+        executor.start(context).get(5, TimeUnit.SECONDS);
+
+        verify(command1, never()).execute(any(), any());
+        verify(command2, times(1)).execute(any(), any());
+    }
+
+    @Test
+    void testManualAddBeforeAnyBranchIsRejected() {
+        assertThrows(IllegalStateException.class, () -> new ChoiceCommand().add(command1));
+    }
+
+    @Test
+    void testNoMatchingBranchContinuesTheChain() throws Exception {
+        //@formatter:off
+        CommandExecutor executor = builder
+                .choice()
+                    .when(ctx -> false)
+                        .exec(command1)
+                    .end()
+                .end()
+                .exec(command2)
+                .build();
+        //@formatter:on
+
+        doAnswer(invocation -> {
+            ((CommandChain) invocation.getArgument(1)).next();
+            return null;
+        }).when(command2).execute(any(), any());
+
+        executor.start(context).get(5, TimeUnit.SECONDS);
+
+        verify(command1, never()).execute(any(), any());
+        verify(command2, times(1)).execute(any(), any());
+    }
 }

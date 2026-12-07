@@ -3,8 +3,12 @@ package com.jaewa.commandchain;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -14,14 +18,20 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class CommandsTest {
@@ -395,7 +405,126 @@ class CommandsTest {
         AsyncCommand timed = Commands.withTimeout(200, TimeUnit.MILLISECONDS, mockAsyncCommand);
         assertEquals(mockAsyncCommand.toString(), timed.toString());
     }
-    
-    
-    
+
+    // Regression: logged() reported the command as executed as soon as execute() returned,
+    // which for an asynchronous command is before it completes.
+    @Test
+    void testLoggedCompletesOnlyWhenTheCommandDoes() {
+        AtomicReference<CommandChain> innerChain = new AtomicReference<>();
+        AsyncCommand logged = Commands.logged("Fetch", (ctx, c) -> innerChain.set(c));
+
+        logged.execute(context, chain);
+        verify(chain, never()).next();
+
+        innerChain.get().next();
+        verify(chain).next();
+    }
+
+    @Test
+    void testLoggedPropagatesFailures() {
+        RuntimeException failure = new RuntimeException("boom");
+        Commands.logged("Fail", (ctx, c) -> c.fail(failure)).execute(context, chain);
+        verify(chain).fail(failure);
+
+        CommandChain otherChain = mock(CommandChain.class);
+        Commands.logged("Throw", (AsyncCommand) (ctx, c) -> { throw failure; }).execute(context, otherChain);
+        verify(otherChain).fail(failure);
+    }
+
+    @Test
+    void testLoggedAndSafeExposeTheCommandName() {
+        AsyncCommand logged = Commands.logged("Fetch", mockAsyncCommand);
+        assertEquals("Fetch", logged.toString());
+        assertEquals("Fetch", Commands.safe(logged).toString());
+    }
+
+    @Test
+    void testWireTapWithExtractorPassesExtractedDataAsynchronously() {
+        when(context.get("orderId", String.class)).thenReturn("12345");
+        CountDownLatch consumerMayRun = new CountDownLatch(1);
+        AtomicReference<String> consumed = new AtomicReference<>();
+
+        AsyncCommand wireTap = Commands.wireTap(ctx -> ctx.get("orderId", String.class), id -> {
+            try {
+                consumerMayRun.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            consumed.set(id);
+        });
+        wireTap.execute(context, chain);
+
+        // The chain does not wait for the consumer.
+        verify(chain).next();
+        assertNull(consumed.get());
+
+        consumerMayRun.countDown();
+        await().atMost(1, TimeUnit.SECONDS).until(() -> "12345".equals(consumed.get()));
+    }
+
+    @Test
+    void testWireTapExtractsDataBeforeTheChainMovesOn() throws Exception {
+        AtomicReference<Object> consumed = new AtomicReference<>();
+
+        CommandExecutor executor = CommandExecutor.pipelineBuilder()
+                .exec(ctx -> ctx.set("value", "first"))
+                .exec(Commands.wireTap(ctx -> ctx.get("value", String.class), consumed::set))
+                .exec(ctx -> ctx.set("value", "second"))
+                .build();
+
+        executor.start(new DefaultContext()).get(5, TimeUnit.SECONDS);
+
+        await().atMost(1, TimeUnit.SECONDS).until(() -> consumed.get() != null);
+        assertEquals("first", consumed.get());
+    }
+
+    @Test
+    void testWireTapExtractorFailureFailsTheChain() {
+        RuntimeException failure = new RuntimeException("extract");
+
+        CommandExecutor executor = CommandExecutor.pipelineBuilder()
+                .exec(Commands.wireTap(ctx -> { throw failure; }, value -> { }))
+                .build();
+
+        ExecutionException ee = assertThrows(ExecutionException.class,
+                () -> executor.start(new DefaultContext()).get(5, TimeUnit.SECONDS));
+        assertEquals(failure, ee.getCause());
+    }
+
+    @Test
+    void testLoggedDelegatesAdd() {
+        AsyncCommand added = mock(AsyncCommand.class);
+        Commands.logged("Add", (ctx, c) -> c.add(added)).execute(context, chain);
+        verify(chain).add(added);
+    }
+
+    @Test
+    void testLoggedSynchronousCommandOverloads() throws Exception {
+        Commands.logged("Sync", mockCommand).execute(context, chain);
+        Commands.logged("SyncDebug", org.slf4j.event.Level.DEBUG, mockCommand).execute(context, chain);
+
+        verify(mockCommand, times(2)).execute(context);
+        verify(chain, times(2)).next();
+    }
+
+    @Test
+    void testLoggedWithLevelDelegatesToTheCommand() {
+        Commands.logged("Debug", org.slf4j.event.Level.DEBUG, mockAsyncCommand).execute(context, chain);
+        verify(mockAsyncCommand).execute(eq(context), any(CommandChain.class));
+    }
+
+    @Test
+    void testUnwrapStripsNestedCompletionExceptions() {
+        IllegalStateException original = new IllegalStateException();
+
+        assertSame(original, Commands.unwrap(new CompletionException(new CompletionException(original))));
+        assertSame(original, Commands.unwrap(original));
+
+        CompletionException withoutCause = new CompletionException("no cause", null);
+        assertSame(withoutCause, Commands.unwrap(withoutCause));
+
+        // Only CompletionException is a wrapper: other causes are part of the user's exception.
+        RuntimeException withCause = new RuntimeException(original);
+        assertSame(withCause, Commands.unwrap(withCause));
+    }
 }

@@ -225,7 +225,7 @@ public class CommandExecutor implements AsyncCommand {
             failureHandlerHasHandled = false;
             AsyncCommand cmd = commandSource.next();
             if (cmd != null) {
-                log.info("Executing command: {}", cmd);
+                log.debug("Executing command: {}", cmd);
                 executeCommandAsync(cmd);
             } else {
                 activeCommandChain = null;

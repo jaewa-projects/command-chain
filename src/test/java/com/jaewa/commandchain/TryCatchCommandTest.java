@@ -549,5 +549,52 @@ class TryCatchCommandTest {
         executor.start(context).get(5, TimeUnit.SECONDS);
         assertNull(seen.get());
     }
-}
 
+    @Test
+    void testManualTryCatch() throws Exception {
+        AtomicBoolean caught = new AtomicBoolean();
+        TryCatchCommand tryCatch = new TryCatchCommand();
+        tryCatch.add(Commands.async((Command) ctx -> { throw new IOException(); }));
+        tryCatch.doCatch(IOException.class);
+        tryCatch.add(Commands.async((Command) ctx -> caught.set(true)));
+
+        CommandExecutor executor = new CommandExecutor();
+        executor.add(tryCatch);
+        executor.start(context).get(5, TimeUnit.SECONDS);
+
+        assertTrue(caught.get());
+    }
+
+    @Test
+    void testDuplicateCatchIsRejected() {
+        TryCatchCommand tryCatch = new TryCatchCommand();
+        tryCatch.doCatch(IOException.class);
+        assertThrows(IllegalArgumentException.class, () -> tryCatch.doCatch(IOException.class));
+    }
+
+    @Test
+    void testDuplicateFinallyIsRejected() {
+        TryCatchCommand tryCatch = new TryCatchCommand();
+        tryCatch.doFinally();
+        assertThrows(IllegalArgumentException.class, tryCatch::doFinally);
+    }
+
+    @Test
+    void testMostSpecificCatchIsSelected() throws Exception {
+        AtomicReference<String> handledBy = new AtomicReference<>();
+        //@formatter:off
+        CommandExecutor executor = builder
+                .doTry()
+                    .exec(c -> { throw new FileNotFoundException(); })
+                .doCatch(IOException.class)
+                    .exec(c -> handledBy.set("IOException"))
+                .doCatch(FileNotFoundException.class)
+                    .exec(c -> handledBy.set("FileNotFoundException"))
+                .end()
+                .build();
+        //@formatter:on
+
+        executor.start(context).get(5, TimeUnit.SECONDS);
+        assertEquals("FileNotFoundException", handledBy.get());
+    }
+}

@@ -307,8 +307,12 @@ public class Commands {
     }
 
     /**
-     * Wraps an {@code AsyncCommand} with logging functionality. Logs the execution
-     * of the command at the specified log level before and after it is executed.
+     * Wraps an {@code AsyncCommand} with logging functionality. Logs, at the specified level,
+     * when the command starts and when it actually completes, i.e. when it calls
+     * {@link CommandChain#next()} or {@link CommandChain#fail(Throwable)}, which for an
+     * asynchronous command can be well after {@code execute} returns.
+     * The returned command's {@code toString()} is {@code name}, so the executor's own logs
+     * show it too.
      *
      * @param name  the name of the command to be logged
      * @param level the logging level at which to log the command execution
@@ -316,10 +320,39 @@ public class Commands {
      * @return a new {@code AsyncCommand} that includes the logging around the execution
      */
     public static AsyncCommand logged(String name, Level level, AsyncCommand cmd) {
-        return (ctx, chain) -> {
-            LOGGER.atLevel(level).log("Executing command: {}", name);
-            cmd.execute(ctx, chain);
-            LOGGER.atLevel(level).log("Executed command: {}", name);
+        return new AsyncCommand() {
+            @Override
+            public void execute(Context ctx, CommandChain chain) {
+                LOGGER.atLevel(level).log("Executing command: {}", name);
+                CommandChain loggingChain = new CommandChain() {
+                    @Override
+                    public void next() {
+                        LOGGER.atLevel(level).log("Completed command: {}", name);
+                        chain.next();
+                    }
+
+                    @Override
+                    public void fail(Throwable e) {
+                        LOGGER.atLevel(level).log("Failed command: {} ({})", name, e.toString());
+                        chain.fail(e);
+                    }
+
+                    @Override
+                    public void add(AsyncCommand command) {
+                        chain.add(command);
+                    }
+                };
+                try {
+                    cmd.execute(ctx, loggingChain);
+                } catch (Throwable e) {
+                    loggingChain.fail(e);
+                }
+            }
+
+            @Override
+            public String toString() {
+                return name;
+            }
         };
     }
 
@@ -442,11 +475,20 @@ public class Commands {
     }
 
     static AsyncCommand safe(AsyncCommand cmd) {
-        return (ctx, chain) -> {
-            try {
-                cmd.execute(ctx, chain);
-            } catch (Throwable e) {
-                chain.fail(e);
+        return new AsyncCommand() {
+            @Override
+            public void execute(Context ctx, CommandChain chain) {
+                try {
+                    cmd.execute(ctx, chain);
+                } catch (Throwable e) {
+                    chain.fail(e);
+                }
+            }
+
+            @Override
+            public String toString() {
+                // Keep the wrapped command's description in the executor's logs.
+                return cmd.toString();
             }
         };
     }
